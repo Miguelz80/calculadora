@@ -1220,8 +1220,6 @@ function exportarPDFIndividual(idx){
   const labelDevido=isAuto?'Valor Devido (VCMH/IESS)':'Valor Devido (ANS)';
   const nomeArquivo=`Diagnóstico - ${d.nome}`;
   const agora=new Date().toLocaleString("pt-BR");
-  const tese=isAuto?gerarTeseAutogestao(d):'';
-
   const style=`<style>
     *{box-sizing:border-box;margin:0;padding:0}
     body{font-family:'Segoe UI',Arial,sans-serif;background:#fff;color:#1e2535;font-size:12px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
@@ -1235,9 +1233,7 @@ function exportarPDFIndividual(idx){
     .di-label{font-size:9px;color:#a8c4e0 !important;margin-bottom:2px}
     .di-val{font-size:15px;font-weight:700;color:#fff !important}
     .di-val.gold{color:#f7c948 !important;font-size:17px}
-    .tese-pdf{background:#f0faf5;border:1.5px solid #6ee7b7;border-radius:8px;padding:12px 16px;margin:12px 0;font-size:12px;line-height:1.7;color:#1e2535;font-style:italic}
-    .tese-label-pdf{font-size:9px;font-weight:700;color:#065f46;text-transform:uppercase;letter-spacing:.1em;margin-bottom:6px}
-    table{width:100%;border-collapse:collapse;font-size:11px;margin-top:8px}
+table{width:100%;border-collapse:collapse;font-size:11px;margin-top:8px}
     thead tr{background:${isAuto?'#6d28d9':'#1a3a5c'} !important;-webkit-print-color-adjust:exact;print-color-adjust:exact;color:#fff}
     th{padding:7px 9px;text-align:left;font-size:10px;font-weight:600;color:#fff !important}
     th:not(:first-child){text-align:right}
@@ -1299,7 +1295,6 @@ function exportarPDFIndividual(idx){
         <div class="diag-item"><div class="di-label">Restituição (últimos 3 anos)</div><div class="di-val gold">${brl(dg.restituicao)}</div></div>
       </div>
     </div>
-    ${isAuto&&tese?`<div class="tese-pdf"><div class="tese-label-pdf">⚖️ Tese Jurídica</div>${tese}</div>`:''}
     <table>
       <thead><tr><th>Mês/Ano</th><th>Valor Pago</th><th>${labelDevido}</th><th>Diferença</th>${isAuto?'<th>Acumulado (3a)</th>':''}</tr></thead>
       <tbody>${rows}</tbody>
