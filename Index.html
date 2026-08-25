@@ -1256,6 +1256,8 @@ table{width:100%;border-collapse:collapse;font-size:11px;margin-top:8px}
   let prevPg=null;
   let acum=0;
   const corte=new Date();corte.setFullYear(corte.getFullYear()-3);
+  let totalPago=0,totalDevido=0,totalDiff=0;
+  let firstPago=null,lastPago=null,firstDevido=null,lastDevido=null;
 
   for(const p of PERIODS){
     const k=lbl(p);
@@ -1266,10 +1268,12 @@ table{width:100%;border-collapse:collapse;font-size:11px;margin-top:8px}
       const pct=(pg-prevPg)/prevPg*100;
       if(Math.abs(pct)>0.4){const cl=pct>0?'badge-reaj pos':'badge-reaj';badgeReaj=`<span class="${cl}">${pct>0?'+':''}${pct.toFixed(1)}%</span>`;}
     }
-    if(isReal(pg)) prevPg=pg;
+    if(isReal(pg)){prevPg=pg;totalPago+=pg;if(firstPago===null)firstPago=pg;lastPago=pg;}
+    if(isReal(dv)){totalDevido+=dv;if(firstDevido===null)firstDevido=dv;lastDevido=dv;}
     const diff=pg-dv;
     const dentroPresc=new Date(p.y,p.m-1,1)>=corte;
     if(dentroPresc&&diff>0) acum+=diff;
+    if(isReal(pg)&&isReal(dv)&&diff>0) totalDiff+=diff;
     let isAniv=false,bdgAns="";
     const isCopart=d.copartSuspeitos&&d.copartSuspeitos[k];
     if(!isAuto){
@@ -1283,6 +1287,24 @@ table{width:100%;border-collapse:collapse;font-size:11px;margin-top:8px}
     const acumTxt=isAuto&&dentroPresc&&acum>0?brl(acum):'';
     rows+=`<tr class="${trClass}"><td>${k}${bdgAns}${badgeReaj}${copartBadge}</td><td>${brl(pg)}</td><td>${isReal(dv)?brl(dv):"—"}</td><td class="${dc}">${isReal(dv)?brl(diff>0?diff:0):"—"}</td>${isAuto?`<td>${acumTxt}</td>`:''}</tr>`;
   }
+
+  const pctAplicado=firstPago&&lastPago?(lastPago/firstPago-1)*100:null;
+  const pctDevido=firstDevido&&lastDevido?(lastDevido/firstDevido-1)*100:null;
+  const pctLine=pctAplicado!==null
+    ?`<div style="font-size:10px;color:#555;margin-top:6px;padding:6px 10px;background:#f4f6f9;border-radius:5px;border-left:3px solid #1a3a5c">
+        Reajuste acumulado aplicado: <b>${pctAplicado>=0?'+':''}${pctAplicado.toFixed(2)}%</b>
+        ${pctDevido!==null?` &nbsp;·&nbsp; Reajuste acumulado devido: <b>${pctDevido>=0?'+':''}${pctDevido.toFixed(2)}%</b>`:''}
+        &nbsp;·&nbsp; Período: ${firstPago!==null?pgOrd[0]?.y+'/'+String(pgOrd[0]?.m).padStart(2,'0'):''}–${lastPago!==null?pgOrd[pgOrd.length-1]?.y+'/'+String(pgOrd[pgOrd.length-1]?.m).padStart(2,'0'):''}
+      </div>`
+    :'';
+  const tfootBg=isAuto?'#3b0764':'#1a3a5c';
+  const tfootRow=`<tr style="background:${tfootBg};color:#fff;font-weight:700">
+    <td style="color:#a8c4e0;font-size:10px;letter-spacing:.05em">TOTAL HISTÓRICO</td>
+    <td style="text-align:right;color:#fff">${brl(totalPago)}</td>
+    <td style="text-align:right;color:#fff">${brl(totalDevido)}</td>
+    <td style="text-align:right;color:#f7c948">${brl(totalDiff)}</td>
+    ${isAuto?`<td style="text-align:right;color:#f7c948">${brl(dg.restituicao)}</td>`:''}
+  </tr>`;
 
   const html=`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>${nomeArquivo}</title>${style}</head><body><div class="page">
     <div class="diag">
@@ -1298,7 +1320,9 @@ table{width:100%;border-collapse:collapse;font-size:11px;margin-top:8px}
     <table>
       <thead><tr><th>Mês/Ano</th><th>Valor Pago</th><th>${labelDevido}</th><th>Diferença</th>${isAuto?'<th>Acumulado (3a)</th>':''}</tr></thead>
       <tbody>${rows}</tbody>
+      <tfoot>${tfootRow}</tfoot>
     </table>
+    ${pctLine}
     <div class="footer">BM Advocacia · Ferramenta de Cálculo Revisional · Uso Interno · ${agora}</div>
   </div>
   <script>window.onload=function(){document.title="${nomeArquivo}";setTimeout(function(){window.print();},800);};<\/script>
