@@ -1291,10 +1291,10 @@ table{width:100%;border-collapse:collapse;font-size:11px;margin-top:8px}
   const pctAplicado=firstPago&&lastPago?(lastPago/firstPago-1)*100:null;
   const pctDevido=firstDevido&&lastDevido?(lastDevido/firstDevido-1)*100:null;
   const pctLine=pctAplicado!==null
-    ?`<div style="font-size:10px;color:#555;margin-top:6px;padding:6px 10px;background:#f4f6f9;border-radius:5px;border-left:3px solid #1a3a5c">
-        Reajuste acumulado aplicado: <b>${pctAplicado>=0?'+':''}${pctAplicado.toFixed(2)}%</b>
-        ${pctDevido!==null?` &nbsp;·&nbsp; Reajuste acumulado devido: <b>${pctDevido>=0?'+':''}${pctDevido.toFixed(2)}%</b>`:''}
-        &nbsp;·&nbsp; Período: ${pgOrd.length?lbl(pgOrd[0]):''}–${pgOrd.length?lbl(pgOrd[pgOrd.length-1]):''}
+    ?`<div style="font-size:12px;color:#1a3a5c;margin-top:6px;padding:8px 12px;background:#e8edf5;border-radius:5px;border-left:4px solid #1a3a5c;font-weight:500">
+        Reajuste acumulado aplicado: <b style="color:#c0392b">${pctAplicado>=0?'+':''}${pctAplicado.toFixed(2)}%</b>
+        ${pctDevido!==null?` &nbsp;·&nbsp; Reajuste acumulado devido: <b style="color:#1a6b3c">${pctDevido>=0?'+':''}${pctDevido.toFixed(2)}%</b>`:''}
+        &nbsp;·&nbsp; Período: <b>${pgOrd.length?lbl(pgOrd[0]):''}–${pgOrd.length?lbl(pgOrd[pgOrd.length-1]):''}</b>
       </div>`
     :'';
   const tfootBg=isAuto?'#3b0764':'#1a3a5c';
