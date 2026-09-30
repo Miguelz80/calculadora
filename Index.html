@@ -1451,13 +1451,6 @@ table{width:100%;border-collapse:collapse;font-size:11px;margin-top:8px}
     ${isAuto?`<td style="text-align:right;color:#f7c948">${brl(dg.restituicao)}</td>`:''}
   </tr>`;
 
-  const cands=(d.eventos&&d.eventos.candidatos)||[];
-  const callFaixa=cands.filter(c=>d.eventos.faixa[c.k]!==undefined).map(c=>
-    `<div class="callout faixa"><b>MÊS DE MUDANÇA DE FAIXA ETÁRIA DO BENEFICIÁRIO: ${c.k}</b> — reajuste de <b>${pctTxt(d.eventos.faixa[c.k])}</b>${c.valorAntes!=null?` (${brl(c.valorAntes)} → ${brl(c.valorDepois)})`:''}. É um reajuste legítimo, previsto na regulamentação da ANS: foi incorporado ao Valor Devido. A restituição corresponde ao valor total pago menos o valor devido já com a faixa etária.</div>`).join('');
-  const callDown=cands.filter(c=>d.eventos.down[c.k]!==undefined).map(c=>
-    `<div class="callout down"><b>DOWNGRADE DE PLANO EM ${c.k}</b> — o valor passou de ${c.valorAntes!=null?brl(c.valorAntes):'—'} para <b>${brl(d.eventos.down[c.k])}</b>. O Valor Devido foi recalculado a partir do valor reduzido.</div>`).join('');
-  const metodo=`<div class="metodo"><b>Como o Valor Devido é calculado:</b> valor inicial corrigido apenas pelo ${isAuto?'índice técnico VCMH/IESS':'índice ANS'} no mês de aniversário do contrato${callFaixa?', acrescido dos reajustes por faixa etária (legítimos)':''}${callDown?' e reiniciado a partir do valor reduzido nos casos de downgrade':''}. Diferença = Valor Pago − Valor Devido.</div>`;
-
   const html=`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>${nomeArquivo}</title>${style}</head><body><div class="page">
     <div class="diag">
       <div class="diag-label">Diagnóstico Preliminar${isAuto?' · Autogestão (VCMH/IESS)':''}</div>
@@ -1469,14 +1462,12 @@ table{width:100%;border-collapse:collapse;font-size:11px;margin-top:8px}
         <div class="diag-item"><div class="di-label">Restituição (últimos 3 anos)</div><div class="di-val gold">${brl(dg.restituicao)}</div></div>
       </div>
     </div>
-    ${callFaixa}${callDown}
     <table>
       <thead><tr><th>Mês/Ano</th><th>Valor Pago</th><th>${labelDevido}</th><th>Diferença</th>${isAuto?'<th>Acumulado (3a)</th>':''}</tr></thead>
       <tbody>${rows}</tbody>
       <tfoot>${tfootRow}</tfoot>
     </table>
     ${pctLine}
-    ${metodo}
     <div class="footer">BM Advocacia · Diagnóstico Preliminar de Reajustes · Gerado em ${agora}</div>
   </div>
   <script>window.onload=function(){document.title="${nomeArquivo}";setTimeout(function(){window.print();},800);};<\/script>
