@@ -205,6 +205,14 @@ function analisarChunk(chunkText, indiceChunk, totalChunks, instrucoes, tipoPlan
     '8. Para cada beneficiário, identifique "dataIngresso" no formato "MM/AAAA" (buscar:\n' +
     '   data de vigência, início de contrato, data de adesão, data de inclusão). Se não achar, omita.\n' +
     '9. Se detectar coparticipação embutida em algum mês, registre "coparticipacaoSuspeita": true.\n' +
+    '10. FAIXA ETÁRIA: se o documento indicar mudança de faixa etária de um beneficiário (campo "faixa etária",\n' +
+    '    idade/data de nascimento que cruza uma faixa, ou salto de valor fora do mês de aniversário do contrato\n' +
+    '    acompanhado de menção a faixa), registre em "reajustesFaixaEtaria" o mês ("mês/ano") e o "percentual".\n' +
+    '    Se o salto coincidir com o mês de aniversário, registre o percentual de faixa separado do anual, se constar.\n' +
+    '11. DOWNGRADE: se o beneficiário migrou para plano/acomodação/produto mais barato (troca de plano, redução de\n' +
+    '    cobertura, mudança de enfermaria/apartamento, novo código de produto com valor menor), registre em\n' +
+    '    "downgrades" o mês ("mês/ano") e o "valorNovo" (mensalidade após a redução). Não confunda com\n' +
+    '    devolução/acerto nem com exclusão de beneficiário. Se nada disso ocorrer, use listas vazias.\n' +
     blocoAutogestao +
     blocoInstrucoes + '\n\n' +
 
@@ -217,6 +225,8 @@ function analisarChunk(chunkText, indiceChunk, totalChunks, instrucoes, tipoPlan
     '      "tipo": "Titular",\n' +
     '      "dataIngresso": "02/2021",\n' +
     '      "coparticipacaoSuspeita": false,\n' +
+    '      "reajustesFaixaEtaria": [],\n' +
+    '      "downgrades": [],\n' +
     '      "pagamentos": {\n' +
     '        "janeiro/2021": 418.30,\n' +
     '        "fevereiro/2021": 418.30,\n' +

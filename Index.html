@@ -99,6 +99,14 @@ td:not(:first-child){text-align:right}
 .badge-reaj.pos{background:#fde8e8;color:#c0392b}
 .badge-auto{background:#ede9fe;color:#6d28d9;font-size:10px;padding:1px 6px;border-radius:8px;margin-left:4px;font-weight:600}
 .badge-copart{background:#fef3c7;color:#b45309;font-size:10px;padding:1px 6px;border-radius:8px;margin-left:4px;font-weight:600}
+tbody tr.faixa-row{background:#e0f2fe !important}
+tbody tr.down-row{background:#fce7f3 !important}
+.badge-faixa{background:#0369a1;color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;margin-left:4px;font-weight:700}
+.badge-down{background:#be185d;color:#fff;font-size:10px;padding:2px 7px;border-radius:8px;margin-left:4px;font-weight:700}
+.evt-card{background:#f0f9ff;border:1.5px solid #bae6fd;border-radius:10px;padding:14px 18px;margin:14px 0 4px}
+.evt-card .evt-tit{font-size:11px;font-weight:700;color:#0369a1;text-transform:uppercase;letter-spacing:.08em;margin-bottom:8px}
+.evt-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:6px 0;border-top:1px solid #e0f2fe;font-size:13px}
+.evt-row select{padding:6px 10px;border:1.5px solid var(--cinza2);border-radius:8px;font-size:12px;background:#fff}
 .actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px}
 footer{text-align:center;padding:20px;color:var(--cinza3);font-size:11px}
 details>summary{list-style:none;cursor:pointer}
@@ -483,8 +491,12 @@ function detectarERemoverCoparticipacao(pagRaw) {
     const vals = meses.map(m => m.v).sort((a, b) => a - b);
     const mediana = vals[Math.floor(vals.length / 2)];
 
-    for (const {k, m, v} of meses) {
+    for (let j = 0; j < meses.length; j++) {
+      const {k, m, v} = meses[j];
       if (copartSuspeitos[k]) continue; // já tratado
+      // Degrau que se mantém no mês seguinte é reajuste (faixa etária/anual), não coparticipação
+      const seg = meses[j+1];
+      if (seg && Math.abs(seg.v - v) / v < 0.03) continue;
       const excesso = (v - mediana) / mediana;
       // Outlier: >25% acima da mediana anual
       if (excesso > 0.25) {
@@ -537,9 +549,76 @@ function detectarMesAniversario(pagamentos){
   return melhorMes;
 }
 
+// ── EVENTOS ESPECIAIS: FAIXA ETÁRIA E DOWNGRADE ─────────────────
+// Faixa etária: reajuste LEGÍTIMO (mudança de faixa do beneficiário) — entra no Valor Devido.
+// Downgrade: redução de plano — o Valor Devido passa a partir do valor reduzido.
+function normMes(s){
+  const m=String(s||'').toLowerCase().trim().match(/^([a-zçã]+)\s*\/\s*(\d{4})$/);
+  if(!m) return null;
+  const i=MESES.indexOf(m[1]);
+  return i>=0?MESES[i]+'/'+m[2]:null;
+}
+
+// Retorna {faixa:{mes/ano:pct}, down:{mes/ano:valorNovo}, candidatos:[...]}
+// ia = {faixa:[{mes,percentual}], down:[{mes,valorNovo}]} vindo do documento (prioridade sobre heurística)
+// classes = escolhas manuais {mes/ano: 'faixa'|'down'|'nenhum'}
+function detectarEventosEspeciais(pagRaw,mesAniv,ia,classes){
+  ia=ia||{};classes=classes||{};
+  const pgOrd=PERIODS.filter(p=>isReal(pagRaw[lbl(p)])).map(p=>({y:p.y,m:p.m,v:pagRaw[lbl(p)],k:lbl(p)}));
+  const cand={};
+  const obsPct=k=>{const i=pgOrd.findIndex(x=>x.k===k);return i>0?(pgOrd[i].v/pgOrd[i-1].v-1)*100:0;};
+
+  for(const f of (ia.faixa||[])){
+    const k=normMes(f.mes);if(!k) continue;
+    const pct=parseFloat(f.percentual);
+    cand[k]={k,tipo:'faixa',pct:pct>0?pct:obsPct(k),origem:'documento'};
+  }
+  for(const dn of (ia.down||[])){
+    const k=normMes(dn.mes);if(!k) continue;
+    const vn=parseFloat(dn.valorNovo);
+    cand[k]={k,tipo:'down',valorNovo:vn>0?vn:pagRaw[k],origem:'documento'};
+  }
+  for(let i=1;i<pgOrd.length;i++){
+    const prev=pgOrd[i-1],cur=pgOrd[i];
+    if(cand[cur.k]) continue;
+    if((cur.y-prev.y)*12+(cur.m-prev.m)!==1) continue; // só meses consecutivos
+    const pct=(cur.v/prev.v-1)*100;
+    if(pct<=-8){
+      const nxt=pgOrd[i+1];
+      if(!nxt||Math.abs(nxt.v/cur.v-1)<0.03) cand[cur.k]={k:cur.k,tipo:'down',valorNovo:cur.v,origem:'detectado'};
+    }else if(pct>=3&&cur.m!==mesAniv){
+      cand[cur.k]={k:cur.k,tipo:'faixa',pct,origem:'detectado'};
+    }
+  }
+
+  const faixa={},down={},candidatos=[];
+  for(const p of PERIODS){
+    const c=cand[lbl(p)];if(!c) continue;
+    const idx=pgOrd.findIndex(x=>x.k===c.k);
+    const prevV=idx>0?pgOrd[idx-1].v:null;
+    const escolha=classes[c.k]||c.tipo;
+    candidatos.push({...c,escolha,valorAntes:prevV,valorDepois:pagRaw[c.k]});
+    if(escolha==='faixa'&&c.tipo==='faixa') faixa[c.k]=c.pct;
+    else if(escolha==='down'&&c.tipo==='down') down[c.k]=c.valorNovo;
+  }
+  return {faixa,down,candidatos};
+}
+
+// Recalcula colG e eventos de um beneficiário (respeita correções manuais)
+function recalcularBeneficiario(d){
+  const isAuto=d.modalidade==='autogestao';
+  const mesAniv=d.mesAnivOverride||d.mesAnivDetectado;
+  d.eventos=detectarEventosEspeciais(d.pagRaw,mesAniv,d.eventosIA,d.classesEvento);
+  const inicio=d.inicioOverride||d.inicioDetectado;
+  d.colG=isAuto
+    ?buildColGAutogestao(d.pagRaw,d.mesAnivOverride,d.valorBaseOverride,inicio,d.eventos)
+    :buildColG(d.pagRaw,d.mesAnivOverride,d.valorBaseOverride,inicio,d.eventos);
+}
+
 // ── BUILD colG: COLETIVO (ANS) ───────────────────────────────────
-function buildColG(pagRaw,mesAnivForcado,valorBaseForcado,inicioForcado){
+function buildColG(pagRaw,mesAnivForcado,valorBaseForcado,inicioForcado,eventos){
   const g={};
+  const ev=eventos||{faixa:{},down:{}};
   const pgOrd=PERIODS.filter(p=>isReal(pagRaw[lbl(p)])).map(p=>({y:p.y,m:p.m,v:pagRaw[lbl(p)]}));
   if(!pgOrd.length) return g;
   const mesAniv=mesAnivForcado||detectarMesAniversario(pgOrd);
@@ -560,14 +639,19 @@ function buildColG(pagRaw,mesAnivForcado,valorBaseForcado,inicioForcado){
       if(ANS[anoAns]!==undefined) cur=cur*(1+ANS[anoAns]/100);
       proxAnoReaj++;
     }
+    if(i>iPeriodInicio){
+      if(ev.down[k]!==undefined) cur=ev.down[k];                 // downgrade: parte do valor reduzido
+      else if(ev.faixa[k]!==undefined) cur=cur*(1+ev.faixa[k]/100); // faixa etária: reajuste legítimo
+    }
     g[k]=cur;
   }
   return g;
 }
 
 // ── BUILD colG: AUTOGESTÃO (VCMH/IESS — Cenário B) ──────────────
-function buildColGAutogestao(pagRaw,mesAnivForcado,valorBaseForcado,inicioForcado){
+function buildColGAutogestao(pagRaw,mesAnivForcado,valorBaseForcado,inicioForcado,eventos){
   const g={};
+  const ev=eventos||{faixa:{},down:{}};
   const pgOrd=PERIODS.filter(p=>isReal(pagRaw[lbl(p)])).map(p=>({y:p.y,m:p.m,v:pagRaw[lbl(p)]}));
   if(!pgOrd.length) return g;
   const mesAniv=mesAnivForcado||detectarMesAniversario(pgOrd);
@@ -586,6 +670,10 @@ function buildColGAutogestao(pagRaw,mesAnivForcado,valorBaseForcado,inicioForcad
     if(i>iPeriodInicio&&p.m===mesAniv&&p.y===proxAnoReaj){
       cur=cur*(1+vcmhAnual(proxAnoReaj-1)/100);
       proxAnoReaj++;
+    }
+    if(i>iPeriodInicio){
+      if(ev.down[k]!==undefined) cur=ev.down[k];
+      else if(ev.faixa[k]!==undefined) cur=cur*(1+ev.faixa[k]/100);
     }
     g[k]=cur;
   }
@@ -677,10 +765,12 @@ async function processarExtrato(){
         const nomeKey=(b.nome||"").trim().toUpperCase();
         if(!nomeKey) continue;
         if(!benefMap[nomeKey]){
-          benefMap[nomeKey]={tipo:b.tipo||"Beneficiário",pagamentos:{},dataIngresso:null,copartSuspeitaIA:false};
+          benefMap[nomeKey]={tipo:b.tipo||"Beneficiário",pagamentos:{},dataIngresso:null,copartSuspeitaIA:false,faixaIA:[],downIA:[]};
         }
         if(b.dataIngresso&&!benefMap[nomeKey].dataIngresso) benefMap[nomeKey].dataIngresso=b.dataIngresso;
         if(b.coparticipacaoSuspeita) benefMap[nomeKey].copartSuspeitaIA=true;
+        for(const f of(b.reajustesFaixaEtaria||[])) benefMap[nomeKey].faixaIA.push(f);
+        for(const dn of(b.downgrades||[])) benefMap[nomeKey].downIA.push(dn);
         for(const[k,v]of Object.entries(b.pagamentos||{})){
           const val=typeof v==="number"?v:parseFloat(String(v).replace(/[^0-9.,]/g,"").replace(",","."));
           if(isReal(val)) benefMap[nomeKey].pagamentos[k.toLowerCase().trim()]=val;
@@ -714,16 +804,15 @@ async function processarExtrato(){
         if(pts.length===2){const mi=parseInt(pts[0]),yi=parseInt(pts[1]);if(mi>=1&&mi<=12&&yi>=2000&&yi<=2035)inicioDetectado={y:yi,m:mi};}
       }
 
-      const colG=modAtual==='autogestao'
-        ?buildColGAutogestao(pagRaw,null,null,inicioDetectado)
-        :buildColG(pagRaw,null,null,inicioDetectado);
-
-      DADOS.push({
-        nome, tipo:b.tipo, pagRaw, pagBruto, pagPreenchido, colG, op:operadora,
+      const novo={
+        nome, tipo:b.tipo, pagRaw, pagBruto, pagPreenchido, colG:{}, op:operadora,
         copartSuspeitos, copartSuspeitaIA: b.copartSuspeitaIA||false,
         mesAnivDetectado, mesAnivOverride:null, valorBaseOverride:null,
-        inicioDetectado, inicioOverride:null, modalidade:modAtual
-      });
+        inicioDetectado, inicioOverride:null, modalidade:modAtual,
+        eventosIA:{faixa:b.faixaIA,down:b.downIA}, classesEvento:{}, eventos:{faixa:{},down:{},candidatos:[]}
+      };
+      recalcularBeneficiario(novo);
+      DADOS.push(novo);
     }
 
     if(!DADOS.length) throw new Error("Não foi possível processar os beneficiários. Verifique o extrato.");
@@ -883,8 +972,47 @@ function renderBen(d,idx){
   ${teseHtml}
   ${copartAlertHtml}
   ${corrCard}
+  ${renderEventosCard(d,idx)}
   ${isAuto ? renderAnaliseAutogestao(d) : ''}
   ${renderTabela(d, mesEfetivo, isAuto)}`;
+}
+
+// ── FAIXA ETÁRIA / DOWNGRADE — CARD DE CONFERÊNCIA ─────────────────
+function pctTxt(v){return (v>=0?'+':'')+v.toFixed(1).replace('.',',')+'%';}
+function renderEventosCard(d,idx){
+  const cs=(d.eventos&&d.eventos.candidatos)||[];
+  if(!cs.length) return '';
+  const linhas=cs.map(c=>{
+    const isFaixa=c.tipo==='faixa';
+    const rotulo=isFaixa
+      ?`<span class="badge-faixa">FAIXA ETÁRIA ${pctTxt(c.pct)}</span>`
+      :`<span class="badge-down">DOWNGRADE</span>`;
+    const ops=isFaixa
+      ?`<option value="faixa"${c.escolha==='faixa'?' selected':''}>Faixa etária (legítimo — entra no valor devido)</option>
+        <option value="nenhum"${c.escolha==='nenhum'?' selected':''}>Não é faixa etária (tratar como reajuste do plano)</option>`
+      :`<option value="down"${c.escolha==='down'?' selected':''}>Downgrade (valor devido parte do valor reduzido)</option>
+        <option value="nenhum"${c.escolha==='nenhum'?' selected':''}>Não é downgrade</option>`;
+    return `<div class="evt-row">
+      <strong style="min-width:110px">${c.k}</strong>${rotulo}
+      <span style="color:var(--cinza3)">${c.valorAntes!=null?brl(c.valorAntes)+' → ':''}${brl(c.valorDepois)} · ${c.origem==='documento'?'identificado na documentação':'detectado pelo histórico'}</span>
+      <select onchange="setClasseEvento(${idx},'${c.k}',this.value)">${ops}</select>
+    </div>`;
+  }).join('');
+  return `<div class="evt-card">
+    <div class="evt-tit">🎂 Faixa etária e downgrade — confira com a documentação</div>
+    <div style="font-size:12px;color:#555;margin-bottom:6px">O valor devido inclui o reajuste por faixa etária (legítimo) e, em caso de downgrade, é recalculado a partir do valor reduzido. A restituição considera o valor total pago menos esse valor devido.</div>
+    ${linhas}
+  </div>`;
+}
+function setClasseEvento(idx,k,val){
+  const d=DADOS[idx];
+  d.classesEvento=d.classesEvento||{};
+  d.classesEvento[k]=val;
+  recalcularBeneficiario(d);
+  const el=document.getElementById("tc"+idx);
+  if(el) el.innerHTML=renderBen(d,idx);
+  const tot=document.getElementById("tc-total");
+  if(tot&&tot.style.display!=="none") tot.innerHTML=renderTotal();
 }
 
 // ── COPIAR TESE ───────────────────────────────────────────────────
@@ -949,9 +1077,13 @@ function renderTabela(d, mesAniv, isAuto){
     const dv=colG[k]||0;
     if(!isReal(pg)&&!isReal(dv)) continue;
 
+    // Faixa etária / downgrade
+    const evF=d.eventos&&d.eventos.faixa[k],evD=d.eventos&&d.eventos.down[k];
     // Badge do reajuste aplicado pelo plano
     let badgeReaj="";
-    if(prevPg!==null&&isReal(pg)&&Math.abs(pg-prevPg)>0.50){
+    if(evF!==undefined) badgeReaj=`<span class="badge-faixa">FAIXA ETÁRIA ${pctTxt(evF)}</span>`;
+    else if(evD!==undefined) badgeReaj=`<span class="badge-down">DOWNGRADE</span>`;
+    else if(prevPg!==null&&isReal(pg)&&Math.abs(pg-prevPg)>0.50){
       const pct=(pg-prevPg)/prevPg*100;
       if(Math.abs(pct)>0.4){
         const cl=pct>0?'badge-reaj pos':'badge-reaj';
@@ -982,7 +1114,7 @@ function renderTabela(d, mesAniv, isAuto){
 
     const dc=diff>0.05?"dp":"";
     const diffMostrar=diff>0?diff:0;
-    const trClass=isCopart?'copart-row':isAuto&&isAniv?"reaj-auto":isAniv?"reaj":"";
+    const trClass=isCopart?'copart-row':evF!==undefined?'faixa-row':evD!==undefined?'down-row':isAuto&&isAniv?"reaj-auto":isAniv?"reaj":"";
 
     rows+=`<tr class="${trClass}">
       <td>${k}${bdgIndice}${badgeReaj}${badgeCopart}</td>
@@ -1023,7 +1155,8 @@ function renderAnaliseAutogestao(d){
   for(const e of eventos){
     const corExc=e.excesso>15?'#c0392b':e.excesso>5?'#c17d11':e.excesso<=0?'#0f7a5a':'#555';
     const icone=e.excesso>15?'⚠️':e.excesso>5?'⚡':e.excesso<=0?'✅':'ℹ️';
-    const classif=e.excesso>15?'Forte indício de abusividade':e.excesso>5?'Excesso moderado — verificar memória atuarial':e.excesso<=0?'Dentro do índice técnico':'Pequeno excesso';
+    const evFx=d.eventos&&d.eventos.faixa[e.mes],evDw=d.eventos&&d.eventos.down[e.mes];
+    const classif=evFx!==undefined?'🎂 Faixa etária — reajuste legítimo, incorporado ao valor técnico':evDw!==undefined?'↓ Downgrade — valor técnico parte do valor reduzido':e.excesso>15?'Forte indício de abusividade':e.excesso>5?'Excesso moderado — verificar memória atuarial':e.excesso<=0?'Dentro do índice técnico':'Pequeno excesso';
     rowsEventos+=`<tr>
       <td style="font-weight:600">${e.mes}</td>
       <td>${brl(e.valorAntes)} → ${brl(e.valorDepois)}</td>
@@ -1094,13 +1227,16 @@ function renderAnaliseAutogestao(d){
     if(isReal(pg)) prevPgV=pg;
 
     const isCopart=d.copartSuspeitos&&d.copartSuspeitos[k];
+    const evF=d.eventos&&d.eventos.faixa[k],evD=d.eventos&&d.eventos.down[k];
+    if(evF!==undefined) trClass='faixa-row';
+    if(evD!==undefined) trClass='down-row';
     if(isCopart) trClass='copart-row';
 
     const dentroPrescBadge=dentroPrescrição?'<span style="font-size:9px;background:#dcfce7;color:#166534;padding:1px 4px;border-radius:4px;margin-left:3px">3a</span>':'';
     const copartBadge=isCopart?`<span class="badge-copart">COPART</span>`:'';
 
     rowsMensal+=`<tr class="${trClass}">
-      <td style="font-size:12px">${k}${isReaj?'<span class="badge-auto" style="font-size:9px">REAJ</span>':''}${copartBadge}${dentroPrescBadge}</td>
+      <td style="font-size:12px">${k}${evF!==undefined?`<span class="badge-faixa">FAIXA ETÁRIA ${pctTxt(evF)}</span>`:evD!==undefined?'<span class="badge-down">DOWNGRADE</span>':isReaj?'<span class="badge-auto" style="font-size:9px">REAJ</span>':''}${copartBadge}${dentroPrescBadge}</td>
       <td>${brl(pg)}</td>
       <td>${brl(dv)||'—'}</td>
       <td>${pctAplicadoTxt||'—'}</td>
@@ -1177,10 +1313,7 @@ function corrigirCalculo(idx){
   DADOS[idx].mesAnivOverride=mesOverride;
   DADOS[idx].valorBaseOverride=baseOverride;
   DADOS[idx].inicioOverride=inicioOverride;
-  const inicioEfetivo=inicioOverride||d.inicioDetectado;
-  DADOS[idx].colG=isAuto
-    ?buildColGAutogestao(d.pagRaw,mesOverride,baseOverride,inicioEfetivo)
-    :buildColG(d.pagRaw,mesOverride,baseOverride,inicioEfetivo);
+  recalcularBeneficiario(DADOS[idx]);
   const el=document.getElementById("tc"+idx);
   if(el) el.innerHTML=renderBen(DADOS[idx],idx);
   const tot=document.getElementById("tc-total");
@@ -1193,9 +1326,8 @@ function resetarCorrecao(idx){
   DADOS[idx].mesAnivOverride=null;
   DADOS[idx].valorBaseOverride=null;
   DADOS[idx].inicioOverride=null;
-  DADOS[idx].colG=isAuto
-    ?buildColGAutogestao(d.pagRaw,null,null,d.inicioDetectado)
-    :buildColG(d.pagRaw,null,null,d.inicioDetectado);
+  DADOS[idx].classesEvento={};
+  recalcularBeneficiario(DADOS[idx]);
   const el=document.getElementById("tc"+idx);
   if(el) el.innerHTML=renderBen(DADOS[idx],idx);
   const tot=document.getElementById("tc-total");
@@ -1248,6 +1380,16 @@ table{width:100%;border-collapse:collapse;font-size:11px;margin-top:8px}
     .badge-reaj{background:#fff3cd !important;-webkit-print-color-adjust:exact;print-color-adjust:exact;color:#856404 !important;font-size:9px;padding:1px 5px;border-radius:5px;margin-left:3px;font-weight:600}
     .badge-reaj.pos{background:#fde8e8 !important;color:#c0392b !important}
     .badge-copart{background:#fef3c7 !important;color:#b45309 !important;font-size:9px;padding:1px 5px;border-radius:5px;margin-left:3px;font-weight:600}
+    tbody tr.faixa-row{background:#dbeafe !important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    tbody tr.faixa-row td{font-weight:600;border-top:1.5px solid #0369a1;border-bottom:1.5px solid #0369a1}
+    tbody tr.down-row{background:#fce7f3 !important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    tbody tr.down-row td{font-weight:600;border-top:1.5px solid #be185d;border-bottom:1.5px solid #be185d}
+    .badge-faixa{background:#0369a1 !important;-webkit-print-color-adjust:exact;print-color-adjust:exact;color:#fff !important;font-size:9px;padding:2px 7px;border-radius:5px;margin-left:4px;font-weight:700;letter-spacing:.03em}
+    .badge-down{background:#be185d !important;-webkit-print-color-adjust:exact;print-color-adjust:exact;color:#fff !important;font-size:9px;padding:2px 7px;border-radius:5px;margin-left:4px;font-weight:700;letter-spacing:.03em}
+    .callout{border-radius:6px;padding:9px 12px;margin-bottom:8px;font-size:11px;line-height:1.5;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    .callout.faixa{background:#e0f2fe !important;border-left:5px solid #0369a1;color:#0c4a6e}
+    .callout.down{background:#fce7f3 !important;border-left:5px solid #be185d;color:#831843}
+    .metodo{font-size:10px;color:#555;margin-top:10px;line-height:1.5}
     .footer{text-align:center;font-size:10px;color:#b0bac5;margin-top:20px;padding-top:12px;border-top:1px solid #e8ecf1}
     @media print{@page{margin:12mm 10mm}body{-webkit-print-color-adjust:exact !important;print-color-adjust:exact !important}}
   </style>`;
@@ -1264,7 +1406,10 @@ table{width:100%;border-collapse:collapse;font-size:11px;margin-top:8px}
     const pg=d.pagRaw[k]||0,dv=d.colG[k]||0;
     if(!isReal(pg)&&!isReal(dv)) continue;
     let badgeReaj="";
-    if(prevPg!==null&&isReal(pg)&&Math.abs(pg-prevPg)>0.50){
+    const evF=d.eventos&&d.eventos.faixa[k],evD=d.eventos&&d.eventos.down[k];
+    if(evF!==undefined) badgeReaj=`<span class="badge-faixa">FAIXA ETÁRIA ${pctTxt(evF)}</span>`;
+    else if(evD!==undefined) badgeReaj=`<span class="badge-down">DOWNGRADE</span>`;
+    else if(prevPg!==null&&isReal(pg)&&Math.abs(pg-prevPg)>0.50){
       const pct=(pg-prevPg)/prevPg*100;
       if(Math.abs(pct)>0.4){const cl=pct>0?'badge-reaj pos':'badge-reaj';badgeReaj=`<span class="${cl}">${pct>0?'+':''}${pct.toFixed(1)}%</span>`;}
     }
@@ -1280,9 +1425,9 @@ table{width:100%;border-collapse:collapse;font-size:11px;margin-top:8px}
       isAniv=p.m===mesAniv&&p.y>anoInicio;
       const anoAns=anoIndiceAns(p.m,p.y);
       bdgAns=isAniv&&ANS[anoAns]!==undefined?`<span class="badge">ANS ${ANS[anoAns]>0?"+":""}${ANS[anoAns]}%</span>`:"";
-    }else{isAniv=!!badgeReaj;}
+    }else{isAniv=!!badgeReaj&&evF===undefined&&evD===undefined;}
     const dc=diff>0.05?"dp":"";
-    const trClass=isCopart?'copart-row':isAuto&&isAniv?"reaj-auto":isAniv?"reaj":"";
+    const trClass=isCopart?'copart-row':evF!==undefined?'faixa-row':evD!==undefined?'down-row':isAuto&&isAniv?"reaj-auto":isAniv?"reaj":"";
     const copartBadge=isCopart?`<span class="badge-copart">COPART</span>`:'';
     const acumTxt=isAuto&&dentroPresc&&acum>0?brl(acum):'';
     rows+=`<tr class="${trClass}"><td>${k}${bdgAns}${badgeReaj}${copartBadge}</td><td>${brl(pg)}</td><td>${isReal(dv)?brl(dv):"—"}</td><td class="${dc}">${isReal(dv)?brl(diff>0?diff:0):"—"}</td>${isAuto?`<td>${acumTxt}</td>`:''}</tr>`;
@@ -1306,6 +1451,13 @@ table{width:100%;border-collapse:collapse;font-size:11px;margin-top:8px}
     ${isAuto?`<td style="text-align:right;color:#f7c948">${brl(dg.restituicao)}</td>`:''}
   </tr>`;
 
+  const cands=(d.eventos&&d.eventos.candidatos)||[];
+  const callFaixa=cands.filter(c=>d.eventos.faixa[c.k]!==undefined).map(c=>
+    `<div class="callout faixa"><b>MÊS DE MUDANÇA DE FAIXA ETÁRIA DO BENEFICIÁRIO: ${c.k}</b> — reajuste de <b>${pctTxt(d.eventos.faixa[c.k])}</b>${c.valorAntes!=null?` (${brl(c.valorAntes)} → ${brl(c.valorDepois)})`:''}. É um reajuste legítimo, previsto na regulamentação da ANS: foi incorporado ao Valor Devido. A restituição corresponde ao valor total pago menos o valor devido já com a faixa etária.</div>`).join('');
+  const callDown=cands.filter(c=>d.eventos.down[c.k]!==undefined).map(c=>
+    `<div class="callout down"><b>DOWNGRADE DE PLANO EM ${c.k}</b> — o valor passou de ${c.valorAntes!=null?brl(c.valorAntes):'—'} para <b>${brl(d.eventos.down[c.k])}</b>. O Valor Devido foi recalculado a partir do valor reduzido.</div>`).join('');
+  const metodo=`<div class="metodo"><b>Como o Valor Devido é calculado:</b> valor inicial corrigido apenas pelo ${isAuto?'índice técnico VCMH/IESS':'índice ANS'} no mês de aniversário do contrato${callFaixa?', acrescido dos reajustes por faixa etária (legítimos)':''}${callDown?' e reiniciado a partir do valor reduzido nos casos de downgrade':''}. Diferença = Valor Pago − Valor Devido.</div>`;
+
   const html=`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>${nomeArquivo}</title>${style}</head><body><div class="page">
     <div class="diag">
       <div class="diag-label">Diagnóstico Preliminar${isAuto?' · Autogestão (VCMH/IESS)':''}</div>
@@ -1317,13 +1469,15 @@ table{width:100%;border-collapse:collapse;font-size:11px;margin-top:8px}
         <div class="diag-item"><div class="di-label">Restituição (últimos 3 anos)</div><div class="di-val gold">${brl(dg.restituicao)}</div></div>
       </div>
     </div>
+    ${callFaixa}${callDown}
     <table>
       <thead><tr><th>Mês/Ano</th><th>Valor Pago</th><th>${labelDevido}</th><th>Diferença</th>${isAuto?'<th>Acumulado (3a)</th>':''}</tr></thead>
       <tbody>${rows}</tbody>
       <tfoot>${tfootRow}</tfoot>
     </table>
     ${pctLine}
-    <div class="footer">BM Advocacia · Ferramenta de Cálculo Revisional · Uso Interno · ${agora}</div>
+    ${metodo}
+    <div class="footer">BM Advocacia · Diagnóstico Preliminar de Reajustes · Gerado em ${agora}</div>
   </div>
   <script>window.onload=function(){document.title="${nomeArquivo}";setTimeout(function(){window.print();},800);};<\/script>
   </body></html>`;
@@ -1336,7 +1490,7 @@ table{width:100%;border-collapse:collapse;font-size:11px;margin-top:8px}
 // ── EXPORTAR CSV ─────────────────────────────────────────────────
 function exportarCSV(){
   if(!DADOS.length)return;
-  const linhas=['"Beneficiário","Tipo","Modalidade","Mês/Ano","Reaj. Aplicado (%)","Valor Pago","Valor Devido","Diferença","Copart. Removida","Dentro Prescrição (3a)"'];
+  const linhas=['"Beneficiário","Tipo","Modalidade","Mês/Ano","Reaj. Aplicado (%)","Valor Pago","Valor Devido","Diferença","Copart. Removida","Evento","Dentro Prescrição (3a)"'];
   for(const d of DADOS){
     let prevPg=null;
     const corte=new Date();corte.setFullYear(corte.getFullYear()-3);
@@ -1354,7 +1508,8 @@ function exportarCSV(){
       const mod=d.modalidade==='autogestao'?'Autogestão':'Coletivo';
       const isCopart=d.copartSuspeitos&&d.copartSuspeitos[k]?'SIM':'NÃO';
       const dentroPresc=new Date(p.y,p.m-1,1)>=corte?'SIM':'NÃO';
-      linhas.push(`"${d.nome}","${d.tipo}","${mod}","${k}","${pctReaj}","${pg.toFixed(2)}","${dv.toFixed(2)}","${(diff>0?diff:0).toFixed(2)}","${isCopart}","${dentroPresc}"`);
+      const evt=d.eventos&&d.eventos.faixa[k]!==undefined?'Faixa etária':d.eventos&&d.eventos.down[k]!==undefined?'Downgrade':'';
+      linhas.push(`"${d.nome}","${d.tipo}","${mod}","${k}","${pctReaj}","${pg.toFixed(2)}","${dv.toFixed(2)}","${(diff>0?diff:0).toFixed(2)}","${isCopart}","${evt}","${dentroPresc}"`);
     }
   }
   const blob=new Blob(["﻿"+linhas.join("\n")],{type:"text/csv;charset=utf-8;"});
